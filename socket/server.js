@@ -5,9 +5,10 @@ const redis = new Redis();
 console.log("--- Socket Server Started on Port 9999 ---");
 
 io.on('connection', (socket) => {
-    const userId = socket.handshake.query.userId;
+    // محاولة قراءة الـ userId من الـ Query أو الـ Headers (لضمان وصولها عبر Nginx)
+    let userId = socket.handshake.query.userId || socket.handshake.headers['userid'];
 
-    if (userId) {
+    if (userId && userId !== 'undefined') {
         console.log(`[Connected] User ID: ${userId} (Socket ID: ${socket.id})`);
         socket.join(`user_${userId}`);
     } else {
@@ -15,16 +16,22 @@ io.on('connection', (socket) => {
     }
 
     socket.on('send_message', async (raw_data) => {
-        let data = typeof raw_data === 'string' ? JSON.parse(raw_data) : raw_data;
+        try {
+            let data = typeof raw_data === 'string' ? JSON.parse(raw_data) : raw_data;
 
-        console.log(`[New Message] From: ${userId} To: ${data.receiver_id} | Content: ${data.message}`);
+            console.log(`[New Message] From: ${userId} To: ${data.receiver_id} | Content: ${data.message}`);
 
-        const targetRoom = `user_${data.receiver_id}`;
+            const targetRoom = `user_${data.receiver_id}`;
 
-        io.to(targetRoom).emit('receive_message', data);
-        console.log(`[Routing] Message emitted to room: ${targetRoom}`);
+            // الإرسال للروم المحددة
+            io.to(targetRoom).emit('receive_message', data);
+            console.log(`[Routing] Message emitted to room: ${targetRoom}`);
 
-        await redis.rpush('chat_queue', JSON.stringify(data));
+            // حفظ في Redis للـ Laravel Worker
+            await redis.rpush('chat_queue', JSON.stringify(data));
+        } catch (e) {
+            console.log("[Error] Invalid message data received:", e.message);
+        }
     });
 
     socket.on('disconnect', () => {
